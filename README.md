@@ -48,6 +48,7 @@
 9. [VERSION](VERSION)：默认版本号来源。
 10. [.github/workflows/release.yml](.github/workflows/release.yml)：GitHub Actions 自动化发布 workflow。
 11. [docs/github-project.md](docs/github-project.md)：GitHub 项目名称、描述与首版提交建议。
+12. [CONTRIBUTING.md](CONTRIBUTING.md)：贡献与提交流程说明。
 
 ## 快速开始
 
@@ -272,6 +273,8 @@ python3 filehash_manifest.py generate \
 `Cross-platform file hash manifest CLI with Windows standalone builds and Linux AppImage releases.`
 
 更完整的 GitHub 项目信息建议见 [docs/github-project.md](docs/github-project.md)。
+
+如果准备公开协作，贡献约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 退出码规则：
 
