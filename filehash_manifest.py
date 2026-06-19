@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import hashlib
 import json
+import os
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,6 +20,7 @@ TOOL_NAME = "filehash-manifest"
 TOOL_VERSION = "0.1.0"
 ALGORITHM = "md5"
 CHUNK_SIZE = 1024 * 1024
+MAX_HASH_WORKERS = 8
 
 
 @dataclass
@@ -67,15 +70,52 @@ def compute_md5(file_path: Path) -> str:
     return digest.hexdigest()
 
 
+def recommended_hash_workers(file_count: int) -> int:
+    if file_count <= 1:
+        return 1
+
+    cpu_count = os.cpu_count() or 1
+    if cpu_count <= 1:
+        return 1
+
+    return min(file_count, cpu_count, MAX_HASH_WORKERS)
+
+
+def build_file_record(root_dir: Path, file_path: Path) -> tuple[str, FileRecord]:
+    rel_path = normalize_rel_path(file_path.relative_to(root_dir))
+    checksum = compute_md5(file_path)
+    size = file_path.stat().st_size
+    return rel_path, FileRecord(checksum=checksum, size=size)
+
+
 def build_file_index(root_dir: Path, patterns: list[str]) -> tuple[dict[str, FileRecord], list[VerificationItem]]:
     records: dict[str, FileRecord] = {}
     errors: list[VerificationItem] = []
-    for file_path in iter_files(root_dir, patterns):
-        rel_path = normalize_rel_path(file_path.relative_to(root_dir))
-        try:
-            records[rel_path] = FileRecord(checksum=compute_md5(file_path), size=file_path.stat().st_size)
-        except OSError as error:
-            errors.append(VerificationItem(status="ERROR", path=rel_path, detail=str(error)))
+    file_paths = iter_files(root_dir, patterns)
+    workers = recommended_hash_workers(len(file_paths))
+
+    if workers == 1:
+        for file_path in file_paths:
+            rel_path = normalize_rel_path(file_path.relative_to(root_dir))
+            try:
+                record_path, record = build_file_record(root_dir, file_path)
+                records[record_path] = record
+            except OSError as error:
+                errors.append(VerificationItem(status="ERROR", path=rel_path, detail=str(error)))
+        return records, errors
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        future_map = {
+            executor.submit(build_file_record, root_dir, file_path): file_path
+            for file_path in file_paths
+        }
+        for future, file_path in future_map.items():
+            rel_path = normalize_rel_path(file_path.relative_to(root_dir))
+            try:
+                record_path, record = future.result()
+                records[record_path] = record
+            except OSError as error:
+                errors.append(VerificationItem(status="ERROR", path=rel_path, detail=str(error)))
     return records, errors
 
 
