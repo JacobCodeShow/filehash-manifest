@@ -1,0 +1,227 @@
+name: Release
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Optional release version override, for example 0.1.0
+        required: false
+        type: string
+      linux_build_runner:
+        description: Linux build baseline runner
+        required: false
+        type: choice
+        default: ubuntu-20.04
+        options:
+          - ubuntu-20.04
+          - ubuntu-22.04
+          - ubuntu-24.04
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-22.04
+    outputs:
+      release_version: ${{ steps.resolve.outputs.release_version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: resolve
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.release_version || '' }}" ]]; then
+            version="${{ github.event.inputs.release_version }}"
+          else
+            version="$(tr -d '[:space:]' < VERSION)"
+          fi
+
+          if [[ ! "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)?$ ]]; then
+            echo "Invalid release version: $version" >&2
+            exit 1
+          fi
+
+          echo "release_version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python-version: "3.11"
+            platform-tag: windows-x86_64
+            build-command: python build_release.py --tag windows-x86_64
+            artifact-paths: |
+              release/filehash-manifest-${{ needs.resolve-version.outputs.release_version }}-windows-x86_64.zip
+          - os: ubuntu-22.04
+            python-version: "3.11"
+            platform-tag: linux-x86_64
+            build-os-label: ${{ github.event.inputs.linux_build_runner || 'ubuntu-20.04' }}
+            build-command: python3 build_release.py --tag linux-x86_64 --appimage --appimagetool .tools/appimagetool.AppImage
+            artifact-paths: |
+              release/filehash-manifest-${{ needs.resolve-version.outputs.release_version }}-linux-x86_64.zip
+              release/filehash-manifest-${{ needs.resolve-version.outputs.release_version }}-linux-x86_64.AppImage
+              release/RELEASE_NOTES.md
+
+    runs-on: ${{ matrix.build-os-label || matrix.os }}
+
+    env:
+      RELEASE_VERSION: ${{ needs.resolve-version.outputs.release_version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Download appimagetool
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p .tools
+          curl -L https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -o .tools/appimagetool.AppImage
+          chmod +x .tools/appimagetool.AppImage
+
+      - name: Validate source
+        shell: bash
+        run: |
+          python -m py_compile filehash_manifest.py build_release.py generate_release_notes.py validate_linux_release.py
+          python -m unittest tests.test_filehash_manifest
+          python generate_release_notes.py --version "$RELEASE_VERSION"
+
+      - name: Build release artifacts
+        shell: bash
+        run: ${{ matrix.build-command }} --version "$RELEASE_VERSION"
+
+      - name: Generate release notes
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python generate_release_notes.py \
+            --version "$RELEASE_VERSION" \
+            --platform windows-x86_64 \
+            --platform linux-x86_64 \
+            --output release/RELEASE_NOTES.md
+
+      - name: Validate expected artifact names
+        shell: bash
+        run: |
+          zip_path="release/filehash-manifest-${RELEASE_VERSION}-${{ matrix.platform-tag }}.zip"
+          test -f "$zip_path"
+
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            appimage_path="release/filehash-manifest-${RELEASE_VERSION}-${{ matrix.platform-tag }}.AppImage"
+            test -f "$appimage_path"
+            test -f release/RELEASE_NOTES.md
+          fi
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: filehash-manifest-${{ matrix.platform-tag }}
+          path: ${{ matrix.artifact-paths }}
+
+  linux-compat-validation:
+    needs:
+      - resolve-version
+      - build
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu-version:
+          - ubuntu-20.04
+          - ubuntu-22.04
+          - ubuntu-24.04
+
+    runs-on: ${{ matrix.ubuntu-version }}
+
+    env:
+      RELEASE_VERSION: ${{ needs.resolve-version.outputs.release_version }}
+
+    steps:
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: filehash-manifest-linux-x86_64
+          path: linux-artifacts
+
+      - name: Validate Linux AppImage
+        shell: bash
+        run: |
+          appimage="linux-artifacts/filehash-manifest-${RELEASE_VERSION}-linux-x86_64.AppImage"
+          zipfile="linux-artifacts/filehash-manifest-${RELEASE_VERSION}-linux-x86_64.zip"
+          test -f "$appimage"
+          test -f "$zipfile"
+          chmod +x "$appimage"
+          APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --help
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - resolve-version
+      - build
+      - linux-compat-validation
+    runs-on: ubuntu-22.04
+
+    env:
+      RELEASE_VERSION: ${{ needs.resolve-version.outputs.release_version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Build release notes body
+        shell: bash
+        run: |
+          python generate_release_notes.py \
+            --version "$RELEASE_VERSION" \
+            --platform windows-x86_64 \
+            --platform linux-x86_64 \
+            --output release-artifacts/RELEASE_NOTES.md
+
+      - name: Validate downloaded assets
+        shell: bash
+        run: |
+          test -f "release-artifacts/filehash-manifest-${RELEASE_VERSION}-windows-x86_64.zip"
+          test -f "release-artifacts/filehash-manifest-${RELEASE_VERSION}-linux-x86_64.zip"
+          test -f "release-artifacts/filehash-manifest-${RELEASE_VERSION}-linux-x86_64.AppImage"
+          test -f "release-artifacts/RELEASE_NOTES.md"
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          name: filehash-manifest ${{ env.RELEASE_VERSION }}
+          body_path: release-artifacts/RELEASE_NOTES.md
+          files: release-artifacts/*

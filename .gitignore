@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+.build/
+.tools/
+release/
+release-validation/
+
+.DS_Store
+Thumbs.db
+
+*.spec
+
+/dist/
+/build/
