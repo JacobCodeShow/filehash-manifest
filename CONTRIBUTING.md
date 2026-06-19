@@ -25,14 +25,14 @@ Before opening a pull request:
 Recommended local checks:
 
 ```bash
-python3 -m py_compile filehash_manifest.py build_release.py generate_release_notes.py validate_linux_release.py tests/test_filehash_manifest.py
+python3 -m py_compile filehash_manifest.py build_release.py install_appimagetool.py generate_release_notes.py validate_linux_release.py tests/test_filehash_manifest.py
 python3 -m unittest tests.test_filehash_manifest
 ```
 
 If you are changing Linux release behavior, also validate the AppImage path when possible:
 
 ```bash
-python3 validate_linux_release.py --appimagetool /path/to/appimagetool
+python3 validate_linux_release.py
 ```
 
 ## Contribution Rules

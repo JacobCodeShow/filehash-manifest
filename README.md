@@ -43,12 +43,15 @@
 4. [tests/test_filehash_manifest.py](tests/test_filehash_manifest.py)：CLI 自测。
 5. [build_release.py](build_release.py)：本机打包入口，用于生成发行版。
 6. [validate_linux_release.py](validate_linux_release.py)：本地 Linux AppImage 构建与验证脚本。
-7. [generate_release_notes.py](generate_release_notes.py)：release notes 生成脚本。
-8. [requirements-build.txt](requirements-build.txt)：打包依赖。
-9. [VERSION](VERSION)：默认版本号来源。
-10. [.github/workflows/release.yml](.github/workflows/release.yml)：GitHub Actions 自动化发布 workflow。
-11. [docs/github-project.md](docs/github-project.md)：GitHub 项目名称、描述与首版提交建议。
-12. [CONTRIBUTING.md](CONTRIBUTING.md)：贡献与提交流程说明。
+7. [install_appimagetool.py](install_appimagetool.py)：本地下载 `appimagetool` 的辅助脚本。
+8. [build_linux_compat_release.py](build_linux_compat_release.py)：基于低 glibc 基线容器的 Linux 兼容构建脚本。
+9. [validate_ubuntu_appimage.py](validate_ubuntu_appimage.py)：在 Ubuntu 容器里直接启动 AppImage 的本地验证脚本。
+10. [generate_release_notes.py](generate_release_notes.py)：release notes 生成脚本。
+11. [requirements-build.txt](requirements-build.txt)：打包依赖。
+12. [VERSION](VERSION)：默认版本号来源。
+13. [.github/workflows/release.yml](.github/workflows/release.yml)：GitHub Actions 自动化发布 workflow。
+14. [docs/github-project.md](docs/github-project.md)：GitHub 项目名称、描述与首版提交建议。
+15. [CONTRIBUTING.md](CONTRIBUTING.md)：贡献与提交流程说明。
 
 ## 快速开始
 
@@ -83,8 +86,30 @@ python3 build_release.py
 如果你要在 Linux 上额外生成 `.AppImage`，可以这样执行：
 
 ```bash
-python3 build_release.py --appimage --appimagetool /path/to/appimagetool
+python3 build_release.py --appimage
 ```
+
+注意：这条命令适合“当前宿主机版本自己用”的 AppImage。它不保证能回退兼容 Ubuntu 20.04。
+
+如果你要的是“Ubuntu 20.04 可运行”的 `.AppImage`，请改用：
+
+```bash
+python3 build_linux_compat_release.py --version 0.1.0
+```
+
+这条命令会在 `glibc 2.31` 基线容器里构建，再把产物输出到：
+
+```bash
+release-ubuntu20.04/
+```
+
+如果你只想提前准备 `appimagetool`，可以单独执行：
+
+```bash
+python3 install_appimagetool.py
+```
+
+默认会下载到 `.tools/` 目录并自动赋予可执行权限。
 
 Windows 示例：
 
@@ -122,18 +147,29 @@ bundle 内包含：
 3. 如果你要同时覆盖 Windows 和 Linux，需要分别在对应平台各构建一份发行物。
 4. Linux 不同发行版之间仍可能存在运行时兼容差异，建议在你要支持的最老基线环境上打包。
 5. `.AppImage` 需要 Linux 构建环境上可用的 `appimagetool`。
-6. 在 CI 中可以直接下载 `appimagetool.AppImage` 并传给 `--appimagetool`。
+6. `build_release.py --appimage` 在本地找不到 `appimagetool` 时会自动下载到 `.tools/`。
+7. 在 CI 中仍然可以显式下载 `appimagetool.AppImage`，也可以依赖自动下载逻辑。
 
 当前推荐的 Linux 兼容策略：
 
-1. 在 Ubuntu 20.04 上构建 Linux 发行物，尽量降低运行时基线。
-2. 在 Ubuntu 20.04、22.04、24.04 上分别做 `.AppImage --help` smoke test。
+1. 在 glibc 2.31 基线环境里构建 Linux 发行物，目标覆盖 Ubuntu 20.04。
+2. 在 `ubuntu:20.04`、`ubuntu:22.04`、`ubuntu:24.04` 容器里分别做 `.AppImage --help` 实际启动验证。
 3. 不把“最新 Ubuntu 能运行”误当成“所有近几代 Ubuntu 都能运行”。
+
+当前推荐的兼容构建命令：
+
+```bash
+python3 build_linux_compat_release.py --version 0.1.0
+```
+
+这个脚本默认使用 `python:3.11-bullseye` 容器镜像来获得 `glibc 2.31` 基线。
+
+已经验证过：用这条路径生成的 `.AppImage` 可以在 `ubuntu:20.04` 容器内成功执行 `--help`。
 
 本地 Linux 一键验证 AppImage 构建链：
 
 ```bash
-python3 validate_linux_release.py --appimagetool /path/to/appimagetool
+python3 validate_linux_release.py
 ```
 
 这个脚本会：
@@ -141,6 +177,19 @@ python3 validate_linux_release.py --appimagetool /path/to/appimagetool
 1. 调用 `build_release.py --appimage`
 2. 检查 bundle、zip、AppImage 是否生成
 3. 对 bundle 内二进制和 AppImage 运行 `--help` 做 smoke test
+4. 如果本机没有 `appimagetool`，会自动下载后继续验证
+
+如果你已经有了 `.AppImage`，只想单独验证它能否在 Ubuntu 容器里启动，可以执行：
+
+```bash
+python3 validate_ubuntu_appimage.py --ubuntu 20.04
+```
+
+如果不指定 `--ubuntu`，默认会验证：
+
+1. `ubuntu:20.04`
+2. `ubuntu:22.04`
+3. `ubuntu:24.04`
 
 子命令本身如果不带参数，也会直接输出该子命令的帮助信息，例如：
 
@@ -230,8 +279,8 @@ python3 filehash_manifest.py generate \
 
 1. 通过 Git tag 触发 [.github/workflows/release.yml](.github/workflows/release.yml)。
 2. Windows 产出免安装 `.exe` 发布包。
-3. Linux 在 Ubuntu 20.04 上产出 zip 与 `.AppImage`。
-4. Linux 再在 Ubuntu 20.04、22.04、24.04 上做兼容性 smoke test。
+3. Linux 默认通过 `build_linux_compat_release.py` 在 `glibc 2.31` 基线环境里产出 zip 与 `.AppImage`。
+4. Linux 再在 `ubuntu:20.04`、`ubuntu:22.04`、`ubuntu:24.04` 容器里做兼容性启动验证。
 5. release notes 由 `generate_release_notes.py` 生成。
 
 如果是手动触发：

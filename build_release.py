@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Optional
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from install_appimagetool import install_appimagetool
+
 
 APP_NAME = "filehash-manifest"
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -137,9 +139,7 @@ def resolve_appimagetool(explicit_path: Optional[str]) -> Path:
     if discovered:
         return Path(discovered).resolve()
 
-    raise RuntimeError(
-        "appimagetool is required for --appimage. Provide --appimagetool, set APPIMAGETOOL, or install appimagetool on PATH."
-    )
+    return install_appimagetool(PROJECT_ROOT / ".tools")
 def prepare_paths(output_dir: Path, tag: str, version: str) -> dict[str, Path]:
     release_root = output_dir.resolve()
     base_name = release_name(version, tag)

@@ -30,12 +30,15 @@ Current repository assets relevant to release automation:
 
 1. `filehash_manifest.py`: application entry point.
 2. `build_release.py`: local packaging script.
-3. `validate_linux_release.py`: local Linux AppImage validation script.
-4. `generate_release_notes.py`: release notes generator.
-5. `requirements-build.txt`: build dependency list.
-6. `VERSION`: default version source.
-7. `README.md`: usage instructions.
-8. `docs/design.md`: design description.
+3. `install_appimagetool.py`: local appimagetool bootstrap script.
+4. `build_linux_compat_release.py`: low-glibc Linux compatibility build script.
+5. `validate_linux_release.py`: local Linux AppImage build-and-validate script.
+6. `validate_ubuntu_appimage.py`: local Ubuntu-container runtime validation script.
+7. `generate_release_notes.py`: release notes generator.
+8. `requirements-build.txt`: build dependency list.
+9. `VERSION`: default version source.
+10. `README.md`: usage instructions.
+11. `docs/design.md`: design description.
 
 Current local packaging behavior:
 
@@ -45,6 +48,8 @@ Current local packaging behavior:
 4. Create a zip archive from that bundle.
 5. On Linux, optionally build an `.AppImage` artifact.
 6. Embed the release version into artifact names and metadata.
+7. If `appimagetool` is not already available locally, the Linux packaging path can download it automatically.
+8. A dedicated compatibility build path exists for Ubuntu 20.04-class targets.
 
 ## 4. Release Targets
 
@@ -60,9 +65,17 @@ Expected release form by platform:
 
 Linux compatibility policy:
 
-1. Build the Linux artifact on the oldest supported Ubuntu baseline.
+1. Build the Linux artifact on a low-glibc baseline compatible with Ubuntu 20.04.
 2. Validate the resulting `.AppImage` on several recent Ubuntu versions.
 3. Do not assume that a build on the newest Ubuntu runner is sufficient evidence of compatibility for older releases.
+
+Current recommended baseline image:
+
+1. `python:3.11-bullseye`
+
+Reasoning:
+
+1. It provides `glibc 2.31`, which matches the Ubuntu 20.04 runtime floor more closely than the current host environment.
 
 Optional later targets:
 
@@ -92,7 +105,7 @@ Recommended policy:
 
 Run before packaging:
 
-1. `python -m py_compile filehash_manifest.py build_release.py`
+1. `python -m py_compile filehash_manifest.py build_release.py install_appimagetool.py`
 2. `python -m unittest tests.test_filehash_manifest`
 3. `python generate_release_notes.py --version <version>`
 
@@ -109,6 +122,18 @@ Run:
 1. `python build_release.py`
 2. On Linux release jobs, `python build_release.py --appimage --appimagetool <path>`
 3. Generate release notes with `python generate_release_notes.py --version <version> --platform <platform> ... --output <file>`
+
+If Linux packaging is being run locally and `appimagetool` is missing, the preferred explicit bootstrap path is:
+
+1. `python install_appimagetool.py`
+
+The current implementation can also perform that bootstrap automatically inside `build_release.py --appimage`.
+
+If Ubuntu 20.04 runtime compatibility is required, the preferred build path is:
+
+1. `python build_linux_compat_release.py --version <version>`
+
+This uses a `glibc 2.31`-class container baseline instead of the host system's glibc.
 
 Expected outputs:
 
@@ -154,7 +179,7 @@ Examples:
 Minimal first-stage matrix:
 
 1. `windows-latest` with Python 3.11
-2. `ubuntu-20.04` with Python 3.11 for Linux artifact generation
+2. A `glibc 2.31` container baseline for Linux artifact generation
 
 Recommended artifact policy:
 
@@ -167,9 +192,19 @@ Recommended Linux compatibility validation matrix:
 2. `ubuntu-22.04`
 3. `ubuntu-24.04`
 
+Validation mode:
+
+1. Run the built `.AppImage` inside `ubuntu:20.04`, `ubuntu:22.04`, and `ubuntu:24.04` containers.
+2. Use actual startup validation with `APPIMAGE_EXTRACT_AND_RUN=1 <appimage> --help` instead of only validating on the runner host.
+
+Local helper:
+
+1. `python validate_ubuntu_appimage.py --ubuntu 20.04`
+2. With no explicit `--ubuntu`, validate `20.04`, `22.04`, and `24.04`
+
 Recommended default policy:
 
-1. Use `ubuntu-20.04` as the default Linux build baseline.
+1. Use a `glibc 2.31` baseline as the default Linux build baseline.
 2. Only override the baseline manually when validating a newer builder environment on purpose.
 
 Suggested matrix fields:
@@ -197,11 +232,19 @@ The repository now includes a GitHub Actions implementation at `.github/workflow
 That workflow is expected to:
 
 1. Resolve the release version from the Git tag or manual input.
-2. Pass that version into `build_release.py`.
+2. Pass that version into the platform-specific build entry points.
 3. Generate release notes through `generate_release_notes.py`.
 4. Publish both Windows and Linux artifacts, including the Linux `.AppImage`.
 5. Validate exact artifact names before upload and before publish.
-6. Validate the Linux `.AppImage` across multiple Ubuntu runner versions instead of only the latest one.
+6. Validate the Linux `.AppImage` inside multiple Ubuntu version containers instead of only trusting the runner host.
+
+Current workflow default:
+
+1. Windows uses `build_release.py` directly.
+2. Linux uses `build_linux_compat_release.py` so the published AppImage is built on a low-glibc baseline.
+3. Linux compatibility validation launches the AppImage inside `ubuntu:20.04`, `ubuntu:22.04`, and `ubuntu:24.04` containers.
+
+The workflow currently keeps an explicit `appimagetool` download step for deterministic CI behavior, even though the local build path can auto-download when needed.
 
 If the repository is hosted on GitHub, GitHub Actions is the most direct implementation. If it is hosted elsewhere, the same stages can be translated into GitLab CI, Jenkins, or another runner-based system.
 
@@ -272,6 +315,12 @@ Current status:
 2. The repository now contains an actual GitHub Actions workflow implementation.
 3. The workflow has been updated to use Ubuntu 20.04 as the Linux build baseline and Ubuntu 20.04 / 22.04 / 24.04 as compatibility smoke-test targets.
 4. The remaining unverified path is the hosted Windows runner execution and tag-driven publish on the target forge.
+
+Observed failure mode:
+
+1. Building on a host with `glibc 2.37` produced an AppImage that failed on Ubuntu 20.04 with a `GLIBC_2.35 not found` error.
+2. This confirmed that the actual constraint is the glibc baseline, not just the nominal distro label.
+3. A follow-up validation using the `glibc 2.31` compatibility build path succeeded inside an `ubuntu:20.04` runtime container.
 
 ## 14. Next Step
 

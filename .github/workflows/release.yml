@@ -69,7 +69,7 @@ jobs:
             python-version: "3.11"
             platform-tag: linux-x86_64
             build-os-label: ${{ github.event.inputs.linux_build_runner || 'ubuntu-20.04' }}
-            build-command: python3 build_release.py --tag linux-x86_64 --appimage --appimagetool .tools/appimagetool.AppImage
+            build-command: python3 build_linux_compat_release.py --output-dir release --tag linux-x86_64
             artifact-paths: |
               release/filehash-manifest-${{ needs.resolve-version.outputs.release_version }}-linux-x86_64.zip
               release/filehash-manifest-${{ needs.resolve-version.outputs.release_version }}-linux-x86_64.AppImage
@@ -106,7 +106,7 @@ jobs:
       - name: Validate source
         shell: bash
         run: |
-          python -m py_compile filehash_manifest.py build_release.py generate_release_notes.py validate_linux_release.py
+          python -m py_compile filehash_manifest.py build_release.py build_linux_compat_release.py install_appimagetool.py generate_release_notes.py validate_linux_release.py
           python -m unittest tests.test_filehash_manifest
           python generate_release_notes.py --version "$RELEASE_VERSION"
 
@@ -149,12 +149,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ubuntu-version:
-          - ubuntu-20.04
-          - ubuntu-22.04
-          - ubuntu-24.04
+        ubuntu-container:
+          - "20.04"
+          - "22.04"
+          - "24.04"
 
-    runs-on: ${{ matrix.ubuntu-version }}
+    runs-on: ubuntu-22.04
 
     env:
       RELEASE_VERSION: ${{ needs.resolve-version.outputs.release_version }}
@@ -166,15 +166,20 @@ jobs:
           name: filehash-manifest-linux-x86_64
           path: linux-artifacts
 
-      - name: Validate Linux AppImage
+      - name: Validate Linux AppImage in Ubuntu container
         shell: bash
         run: |
-          appimage="linux-artifacts/filehash-manifest-${RELEASE_VERSION}-linux-x86_64.AppImage"
-          zipfile="linux-artifacts/filehash-manifest-${RELEASE_VERSION}-linux-x86_64.zip"
-          test -f "$appimage"
-          test -f "$zipfile"
-          chmod +x "$appimage"
-          APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --help
+          appimage="filehash-manifest-${RELEASE_VERSION}-linux-x86_64.AppImage"
+          zipfile="filehash-manifest-${RELEASE_VERSION}-linux-x86_64.zip"
+          test -f "linux-artifacts/$appimage"
+          test -f "linux-artifacts/$zipfile"
+          chmod +x "linux-artifacts/$appimage"
+          docker run --rm \
+            --network host \
+            -v "$PWD/linux-artifacts:/artifacts" \
+            -w /artifacts \
+            "ubuntu:${{ matrix.ubuntu-container }}" \
+            bash -lc "APPIMAGE_EXTRACT_AND_RUN=1 ./$appimage --help"
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')

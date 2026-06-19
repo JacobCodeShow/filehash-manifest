@@ -30,6 +30,8 @@ Distribution strategy:
 1. Source mode: run `filehash_manifest.py` directly with Python 3.9+.
 2. Release mode: build a standalone executable bundle with PyInstaller so end users do not need Python installed.
 3. The build entry point is `build_release.py`.
+4. Linux AppImage packaging can bootstrap `appimagetool` through `install_appimagetool.py` when needed.
+5. Ubuntu 20.04-compatible Linux packaging should use `build_linux_compat_release.py` instead of the host-native AppImage build path.
 
 Runtime assumptions:
 
@@ -49,6 +51,7 @@ Included:
 5. Print command-specific help when the top-level command or a subcommand is invoked without enough arguments.
 6. Support first-argument compatibility aliases: `--generate`, `--verify-manifest`, and `--verify-file`.
 7. Provide a packaging entry point for building standalone release bundles on the current platform.
+8. Provide a helper script for downloading `appimagetool` on Linux packaging hosts.
 
 Not included:
 
@@ -260,8 +263,9 @@ The project supports a release-bundle workflow for end-user distribution.
 Build-time inputs:
 
 1. `build_release.py`
-2. `requirements-build.txt`
-3. `filehash_manifest.py`
+2. `install_appimagetool.py`
+3. `requirements-build.txt`
+4. `filehash_manifest.py`
 
 Build-time behavior:
 
@@ -269,6 +273,7 @@ Build-time behavior:
 2. Build a one-file executable with PyInstaller.
 3. Collect the executable, `README.md`, `docs/design.md`, `RUN.txt`, and `build-info.json` into a release directory.
 4. Emit a `.zip` archive for distribution.
+5. On Linux AppImage builds, resolve a local `appimagetool`; if none is found, download one automatically.
 
 Release output layout:
 
@@ -278,8 +283,13 @@ Release output layout:
 Compatibility note:
 
 1. Windows builds should be produced on Windows.
-2. Linux builds should be produced on a representative target baseline system to maximize runtime compatibility across distributions.
+2. Linux builds should be produced on a representative low-glibc baseline system to maximize runtime compatibility across distributions.
 3. The project does not claim that one Linux binary is universally portable across every glibc variant.
+
+Current practical baseline:
+
+1. Use a build environment with `glibc 2.31` when targeting Ubuntu 20.04-compatible AppImage output.
+2. The repository provides `build_linux_compat_release.py`, which currently uses `python:3.11-bullseye` to supply that baseline.
 
 ## 11. Current Limitations
 
